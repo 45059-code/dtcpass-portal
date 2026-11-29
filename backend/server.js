@@ -182,31 +182,42 @@ app.get('/api/passes/:passno', async (req, res) => {
   }
 });
 
-// Update Pass (Admin Panel)
-app.put('/api/passes/:id', upload.fields([{ name: 'photo', maxCount: 1 }, { name: 'qrCode', maxCount: 1 }]), async (req, res) => {
+// Update Pass Handler (supports PUT and POST)
+const handlePassUpdate = async (req, res) => {
   try {
-    const { name, mobile, dob, passno, validFrom, validTo } = req.body;
+    const { name, mobile, dob, passno, validFrom, validTo, photoUrl, qrCodeUrl } = req.body;
     const passId = req.params.id;
 
-    const pass = await Pass.findById(passId);
+    let pass = null;
+    if (mongoose.Types.ObjectId.isValid(passId)) {
+      pass = await Pass.findById(passId);
+    }
+    if (!pass) {
+      pass = await Pass.findOne({ passno: passId });
+    }
+    if (!pass && passno) {
+      pass = await Pass.findOne({ passno: passno.trim() });
+    }
     if (!pass) {
       return res.status(404).json({ error: 'Pass not found.' });
     }
 
-    // Process photo file if uploaded
+    // Process photo file if uploaded or base64 photoUrl
     if (req.files && req.files.photo && req.files.photo[0]) {
       const mime = req.files.photo[0].mimetype || 'image/jpeg';
       pass.photoUrl = `data:${mime};base64,${req.files.photo[0].buffer.toString('base64')}`;
       console.log('Updated pass photo successfully as direct Data URI.');
-    } else if (req.body && req.body.photoUrl) {
-      pass.photoUrl = req.body.photoUrl.trim();
+    } else if (photoUrl) {
+      pass.photoUrl = photoUrl.trim();
     }
 
-    // Process qrCode file if uploaded
+    // Process qrCode file if uploaded or base64 qrCodeUrl
     if (req.files && req.files.qrCode && req.files.qrCode[0]) {
       const mime = req.files.qrCode[0].mimetype || 'image/png';
       pass.qrCodeUrl = `data:${mime};base64,${req.files.qrCode[0].buffer.toString('base64')}`;
       console.log('Updated custom QR Code successfully as direct Data URI.');
+    } else if (qrCodeUrl) {
+      pass.qrCodeUrl = qrCodeUrl.trim();
     }
 
     if (name) pass.name = name.trim().toUpperCase();
@@ -221,14 +232,24 @@ app.put('/api/passes/:id', upload.fields([{ name: 'photo', maxCount: 1 }, { name
     res.json({ success: true, pass });
   } catch (error) {
     console.error('Error updating pass:', error.message);
-    res.status(500).json({ error: 'Server error updating pass.' });
+    res.status(500).json({ error: 'Server error updating pass: ' + error.message });
   }
-});
+};
 
-// Delete Pass (Admin Panel)
-app.delete('/api/passes/:id', async (req, res) => {
+app.put('/api/passes/:id', upload.fields([{ name: 'photo', maxCount: 1 }, { name: 'qrCode', maxCount: 1 }]), handlePassUpdate);
+app.post('/api/passes/:id', upload.fields([{ name: 'photo', maxCount: 1 }, { name: 'qrCode', maxCount: 1 }]), handlePassUpdate);
+
+// Delete Pass Handler (supports DELETE and POST /delete)
+const handlePassDelete = async (req, res) => {
   try {
-    const pass = await Pass.findByIdAndDelete(req.params.id);
+    const passId = req.params.id;
+    let pass = null;
+    if (mongoose.Types.ObjectId.isValid(passId)) {
+      pass = await Pass.findByIdAndDelete(passId);
+    }
+    if (!pass) {
+      pass = await Pass.findOneAndDelete({ passno: passId });
+    }
     if (!pass) {
       return res.status(404).json({ error: 'Pass not found.' });
     }
@@ -237,7 +258,10 @@ app.delete('/api/passes/:id', async (req, res) => {
     console.error('Error deleting pass:', error.message);
     res.status(500).json({ error: 'Server error deleting pass.' });
   }
-});
+};
+
+app.delete('/api/passes/:id', handlePassDelete);
+app.post('/api/passes/:id/delete', handlePassDelete);
 
 // ── Health Check Endpoint ─────────────────────────────────────────────────────
 // Used by cron-job.org (external) to ping and keep Render awake on free tier

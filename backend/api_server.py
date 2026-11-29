@@ -613,14 +613,13 @@ class APIHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, status: int, data):
         body = json.dumps(data, ensure_ascii=False).encode('utf-8')
-        self.close_connection = True
         self.send_response(status)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
-        self.send_header('Connection', 'close')
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.send_header('Access-Control-Allow-Headers', '*')
+        self.send_header('Access-Control-Max-Age', '86400')
         self.send_header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
         self.send_header('Pragma', 'no-cache')
         self.send_header('Expires', '0')
@@ -637,12 +636,12 @@ class APIHandler(BaseHTTPRequestHandler):
 
     # CORS pre-flight
     def do_OPTIONS(self):
-        self.close_connection = True
         self.send_response(204)
-        self.send_header('Connection', 'close')
         self.send_header('Access-Control-Allow-Origin', '*')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        self.send_header('Access-Control-Allow-Headers', '*')
+        self.send_header('Access-Control-Max-Age', '86400')
+        self.send_header('Content-Length', '0')
         self._add_security_headers()
         self.end_headers()
 
@@ -819,144 +818,165 @@ class APIHandler(BaseHTTPRequestHandler):
                 traceback.print_exc()
                 return self._send_json(500, {'error': str(e)})
 
+        # POST /api/passes/<id>/delete — fallback for proxies blocking DELETE
+        if path.startswith('/api/passes/') and path.endswith('/delete'):
+            pass_id = path[len('/api/passes/'):-len('/delete')].strip('/')
+            return self._handle_pass_delete(pass_id)
+
+        # POST /api/passes/<id> — update pass fallback for proxies blocking PUT
+        if path.startswith('/api/passes/'):
+            pass_id = path[len('/api/passes/'):].strip('/')
+            return self._handle_pass_update(pass_id)
+
         self._send_json(405, {'error': 'Method Not Allowed'})
 
-    # ── PUT ──────────────────────────────────────────────────────────────────
-    # ── PUT ──────────────────────────────────────────────────────────────────
-    def do_PUT(self):
-        path, _ = self._path_and_query()
-
-        # PUT /api/passes/<id>
-        if path.startswith('/api/passes/'):
-            pass_id = path[len('/api/passes/'):]
-            try:
+    # ── Pass Update & Delete Handlers ─────────────────────────────────────────
+    def _handle_pass_update(self, pass_id):
+        try:
+            ctype = self.headers.get('Content-Type', '')
+            if 'application/json' in ctype:
+                length = int(self.headers.get('Content-Length', 0))
+                body = self.rfile.read(length).decode('utf-8')
+                fields = json.loads(body) if body else {}
+                files = {}
+            else:
                 fields, files = parse_multipart(self)
 
-                if db_col is None:
-                    return self._send_json(500, {'error': 'Database not connected'})
+            if db_col is None:
+                return self._send_json(500, {'error': 'Database not connected'})
 
-                query_id = None
+            query_id = None
+            try:
+                query_id = ObjectId(pass_id)
+            except Exception:
+                query_id = pass_id
+
+            doc = db_col.find_one({'_id': query_id})
+            if not doc and isinstance(query_id, ObjectId):
+                doc = db_col.find_one({'_id': str(pass_id)})
+            if not doc:
+                doc = db_col.find_one({'passno': str(pass_id)})
+            if not doc and fields.get('passno'):
+                doc = db_col.find_one({'passno': str(fields['passno']).strip()})
+            if not doc:
+                return self._send_json(404, {'error': 'Pass not found.'})
+
+            update = {'updatedAt': datetime.now(timezone.utc)}
+
+            if files.get('photo'):
+                update['photoUrl'] = upload_to_imgbb(files['photo'])
+            elif fields.get('photoUrl'):
+                update['photoUrl'] = fields['photoUrl'].strip()
+            if files.get('qrCode'):
+                update['qrCodeUrl'] = upload_to_imgbb(files['qrCode'])
+            elif fields.get('qrCodeUrl'):
+                update['qrCodeUrl'] = fields['qrCodeUrl'].strip()
+            if fields.get('name'):    update['name']      = str(fields['name']).strip().upper()
+            if fields.get('mobile'):  update['mobile']    = str(fields['mobile']).strip()
+            if fields.get('dob'):     update['dob']       = str(fields['dob']).strip()
+            if fields.get('passno'):  update['passno']    = str(fields['passno']).strip()
+            if fields.get('validFrom'):
                 try:
-                    query_id = ObjectId(pass_id)
+                    vf_str = str(fields['validFrom']).strip()
+                    if 'T' not in vf_str: vf_str += 'T00:00:00'
+                    dt = datetime.fromisoformat(vf_str)
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    update['validFrom'] = dt
                 except Exception:
-                    query_id = pass_id
+                    pass
+            if fields.get('validTo'):
+                try:
+                    vt_str = str(fields['validTo']).strip()
+                    if 'T' not in vt_str: vt_str += 'T00:00:00'
+                    dt = datetime.fromisoformat(vt_str)
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    update['validTo'] = dt
+                except Exception:
+                    pass
 
-                doc = db_col.find_one({'_id': query_id})
-                if not doc and isinstance(query_id, ObjectId):
-                    doc = db_col.find_one({'_id': str(pass_id)})
-                if not doc:
-                    doc = db_col.find_one({'passno': str(pass_id)})
-                if not doc:
-                    return self._send_json(404, {'error': 'Pass not found.'})
+            actual_id = doc.get('_id', query_id)
+            db_col.update_one({'_id': actual_id}, {'$set': update})
+            updated = db_col.find_one({'_id': actual_id})
+            if not updated:
+                updated = dict(doc)
+                updated.update(update)
 
-                update = {'updatedAt': datetime.now(timezone.utc)}
+            # Sync to local passes_db.json if present
+            try:
+                if os.path.exists(PASSES_DB_FILE):
+                    with open(PASSES_DB_FILE, 'r', encoding='utf-8') as f:
+                        ldata = json.load(f)
+                    p_list = ldata.get('passes', [])
+                    matched = False
+                    target_passno = str(doc.get('passno'))
+                    for idx, lp in enumerate(p_list):
+                        if str(lp.get('passno')) == target_passno or str(lp.get('_id', '')) == str(actual_id):
+                            p_list[idx] = doc_to_dict(updated)
+                            matched = True
+                            break
+                    if matched:
+                        with open(PASSES_DB_FILE, 'w', encoding='utf-8') as f:
+                            json.dump(ldata, f, indent=2, ensure_ascii=False)
+            except Exception as disk_e:
+                print(f"[WARN] Local disk sync warning: {disk_e}")
 
-                if files.get('photo'):
-                    update['photoUrl'] = upload_to_imgbb(files['photo'])
-                elif fields.get('photoUrl'):
-                    update['photoUrl'] = fields['photoUrl'].strip()
-                if files.get('qrCode'):
-                    update['qrCodeUrl'] = upload_to_imgbb(files['qrCode'])
-                if fields.get('name'):    update['name']      = fields['name'].strip().upper()
-                if fields.get('mobile'):  update['mobile']    = fields['mobile'].strip()
-                if fields.get('dob'):     update['dob']       = fields['dob'].strip()
-                if fields.get('passno'):  update['passno']    = fields['passno'].strip()
-                if fields.get('validFrom'):
-                    try:
-                        vf_str = fields['validFrom'].strip()
-                        if 'T' not in vf_str: vf_str += 'T00:00:00'
-                        dt = datetime.fromisoformat(vf_str)
-                        if dt.tzinfo is None:
-                            dt = dt.replace(tzinfo=timezone.utc)
-                        update['validFrom'] = dt
-                    except Exception:
-                        pass
-                if fields.get('validTo'):
-                    try:
-                        vt_str = fields['validTo'].strip()
-                        if 'T' not in vt_str: vt_str += 'T00:00:00'
-                        dt = datetime.fromisoformat(vt_str)
-                        if dt.tzinfo is None:
-                            dt = dt.replace(tzinfo=timezone.utc)
-                        update['validTo'] = dt
-                    except Exception:
-                        pass
+            print(f"[INFO] Pass successfully updated in database: {doc_to_dict(updated)}")
+            return self._send_json(200, {'success': True, 'pass': doc_to_dict(updated)})
 
-                actual_id = doc.get('_id', query_id)
-                db_col.update_one({'_id': actual_id}, {'$set': update})
-                updated = db_col.find_one({'_id': actual_id})
-                if not updated:
-                    updated = dict(doc)
-                    updated.update(update)
+        except Exception as e:
+            traceback.print_exc()
+            return self._send_json(500, {'error': str(e)})
 
-                # Sync to local passes_db.json if present
+    def _handle_pass_delete(self, pass_id):
+        try:
+            if db_col is None:
+                return self._send_json(500, {'error': 'Database not connected'})
+            query_id = None
+            try:
+                query_id = ObjectId(pass_id)
+            except Exception:
+                query_id = pass_id
+
+            doc = db_col.find_one({'_id': query_id})
+            if not doc and isinstance(query_id, ObjectId):
+                doc = db_col.find_one({'_id': str(pass_id)})
+            if not doc:
+                doc = db_col.find_one({'passno': str(pass_id)})
+
+            if doc:
+                target_id = doc['_id']
+                db_col.find_one_and_delete({'_id': target_id})
                 try:
                     if os.path.exists(PASSES_DB_FILE):
                         with open(PASSES_DB_FILE, 'r', encoding='utf-8') as f:
                             ldata = json.load(f)
                         p_list = ldata.get('passes', [])
-                        matched = False
-                        target_passno = str(doc.get('passno'))
-                        for idx, lp in enumerate(p_list):
-                            if str(lp.get('passno')) == target_passno:
-                                p_list[idx] = doc_to_dict(updated)
-                                matched = True
-                                break
-                        if matched:
-                            with open(PASSES_DB_FILE, 'w', encoding='utf-8') as f:
-                                json.dump(ldata, f, indent=2)
+                        ldata['passes'] = [p for p in p_list if str(p.get('passno')) != str(doc.get('passno')) and str(p.get('_id', '')) != str(target_id)]
+                        with open(PASSES_DB_FILE, 'w', encoding='utf-8') as f:
+                            json.dump(ldata, f, indent=2, ensure_ascii=False)
                 except Exception as disk_e:
-                    print(f"[WARN] Local disk sync warning: {disk_e}")
+                    print(f"[WARN] Local disk delete sync warning: {disk_e}")
+                return self._send_json(200, {'success': True, 'message': 'Pass deleted successfully.'})
+            return self._send_json(404, {'error': 'Pass not found.'})
+        except Exception as e:
+            return self._send_json(500, {'error': str(e)})
 
-                print(f"[INFO] Pass successfully updated in database: {doc_to_dict(updated)}")
-                return self._send_json(200, {'success': True, 'pass': doc_to_dict(updated)})
-
-            except Exception as e:
-                traceback.print_exc()
-                return self._send_json(500, {'error': str(e)})
-
+    # ── PUT ──────────────────────────────────────────────────────────────────
+    def do_PUT(self):
+        path, _ = self._path_and_query()
+        if path.startswith('/api/passes/'):
+            pass_id = path[len('/api/passes/'):].strip('/')
+            return self._handle_pass_update(pass_id)
         self._send_json(404, {'error': 'Not found'})
 
     # ── DELETE ───────────────────────────────────────────────────────────────
     def do_DELETE(self):
         path, _ = self._path_and_query()
-
         if path.startswith('/api/passes/'):
-            pass_id = path[len('/api/passes/'):]
-            try:
-                if db_col is None:
-                    return self._send_json(500, {'error': 'Database not connected'})
-                query_id = None
-                try:
-                    query_id = ObjectId(pass_id)
-                except Exception:
-                    query_id = pass_id
-
-                doc = db_col.find_one({'_id': query_id})
-                if not doc and isinstance(query_id, ObjectId):
-                    doc = db_col.find_one({'_id': str(pass_id)})
-                if not doc:
-                    doc = db_col.find_one({'passno': str(pass_id)})
-
-                if doc:
-                    target_id = doc['_id']
-                    db_col.find_one_and_delete({'_id': target_id})
-                    # Sync to local disk
-                    try:
-                        if os.path.exists(PASSES_DB_FILE):
-                            with open(PASSES_DB_FILE, 'r', encoding='utf-8') as f:
-                                ldata = json.load(f)
-                            p_list = ldata.get('passes', [])
-                            ldata['passes'] = [p for p in p_list if str(p.get('passno')) != str(doc.get('passno'))]
-                            with open(PASSES_DB_FILE, 'w', encoding='utf-8') as f:
-                                json.dump(ldata, f, indent=2)
-                    except Exception as disk_e:
-                        print(f"[WARN] Local disk delete sync warning: {disk_e}")
-                    return self._send_json(200, {'success': True, 'message': 'Pass deleted successfully.'})
-                return self._send_json(404, {'error': 'Pass not found.'})
-            except Exception as e:
-                return self._send_json(500, {'error': str(e)})
-
+            pass_id = path[len('/api/passes/'):].strip('/')
+            return self._handle_pass_delete(pass_id)
         self._send_json(404, {'error': 'Not found'})
 
     def log_message(self, fmt, *args):

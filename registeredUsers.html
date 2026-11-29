@@ -354,28 +354,39 @@
         var PRIMARY_API = 'https://dtcpass-backend-api.onrender.com';
         var LOCAL_API   = 'http://localhost:5000';
         var isLocal = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+        var activeApi = null;
 
-        // Robust API caller with automatic fallback between local and cloud
+        // Robust API caller with automatic fallback between local and cloud, and method fallback (PUT -> POST)
         async function safeApiCall(endpoint, options) {
             options = options || {};
             var urls = [];
+            
+            // Priority: if an active backend was already verified working, try it FIRST
+            if (activeApi) {
+                urls.push(activeApi + endpoint);
+            }
             if (isLocal) {
-                urls.push(LOCAL_API + endpoint);
-                urls.push(PRIMARY_API + endpoint);
+                if (urls.indexOf(LOCAL_API + endpoint) === -1) urls.push(LOCAL_API + endpoint);
+                if (urls.indexOf(PRIMARY_API + endpoint) === -1) urls.push(PRIMARY_API + endpoint);
             } else {
-                urls.push(PRIMARY_API + endpoint);
+                if (urls.indexOf(PRIMARY_API + endpoint) === -1) urls.push(PRIMARY_API + endpoint);
+                if (urls.indexOf(LOCAL_API + endpoint) === -1) urls.push(LOCAL_API + endpoint);
             }
 
             var lastErr = null;
             for (var i = 0; i < urls.length; i++) {
                 try {
                     var ctrl = new AbortController();
-                    var timeoutMs = (options.method === 'PUT' || options.method === 'POST') ? 15000 : 7000;
+                    var timeoutMs = (options.method === 'PUT' || options.method === 'POST') ? 35000 : 12000;
                     var timer = setTimeout(function() { ctrl.abort(); }, timeoutMs);
                     var opts = Object.assign({}, options, { signal: ctrl.signal });
                     var res = await fetch(urls[i], opts);
                     clearTimeout(timer);
                     if (res.ok) {
+                        try {
+                            var parsedUrl = new URL(urls[i]);
+                            activeApi = parsedUrl.origin;
+                        } catch (_) {}
                         return await res.json();
                     }
                     var errData = await res.json().catch(function() { return {}; });
@@ -384,6 +395,23 @@
                     lastErr = e;
                 }
             }
+
+            // If PUT failed due to network / CORS / proxy filtering, retry automatically with POST
+            if (options.method === 'PUT') {
+                try {
+                    var postOpts = Object.assign({}, options, { method: 'POST' });
+                    return await safeApiCall(endpoint, postOpts);
+                } catch (_) {}
+            }
+
+            // If DELETE failed, retry with POST .../delete
+            if (options.method === 'DELETE' && !endpoint.endsWith('/delete')) {
+                try {
+                    var delOpts = Object.assign({}, options, { method: 'POST' });
+                    return await safeApiCall(endpoint + '/delete', delOpts);
+                } catch (_) {}
+            }
+
             throw lastErr || new Error('Connection failed.');
         }
 
@@ -616,8 +644,8 @@
                     <div class="card-footer">
                         <img class="qr-thumb" src="${qrSource}" title="Click to view" onclick="window.open('${qrSource}', '_blank')">
                         <div class="actions">
-                            <button class="btn-act btn-edit" onclick="openEditor('${pass._id}')"><i class="fa fa-edit"></i> Edit</button>
-                            <button class="btn-act btn-del" onclick="deletePass('${pass._id}')"><i class="fa fa-trash"></i> Delete</button>
+                            <button class="btn-act btn-edit" onclick="openEditor('${pass._id || pass.passno}')"><i class="fa fa-edit"></i> Edit</button>
+                            <button class="btn-act btn-del" onclick="deletePass('${pass._id || pass.passno}')"><i class="fa fa-trash"></i> Delete</button>
                         </div>
                     </div>
                 `;
@@ -633,15 +661,25 @@
         }
 
         function openEditor(id) {
-            var p = passes.find(x => x._id === id);
+            var p = passes.find(function(x) { return x._id === id || x.passno === id; });
             if (!p) return;
-            document.getElementById('editId').value = p._id;
-            document.getElementById('editName').value = p.name;
-            document.getElementById('editMobile').value = p.mobile;
-            document.getElementById('editDob').value = p.dob;
-            document.getElementById('editPassNo').value = p.passno;
-            document.getElementById('editValidFrom').value = new Date(p.validFrom).toISOString().split('T')[0];
-            document.getElementById('editValidTo').value = new Date(p.validTo).toISOString().split('T')[0];
+            document.getElementById('editId').value = p._id || p.passno;
+            document.getElementById('editName').value = p.name || '';
+            document.getElementById('editMobile').value = p.mobile || '';
+            document.getElementById('editDob').value = p.dob || '';
+            document.getElementById('editPassNo').value = p.passno || '';
+            try {
+                document.getElementById('editValidFrom').value = p.validFrom ? new Date(p.validFrom).toISOString().split('T')[0] : '';
+            } catch (_) {
+                document.getElementById('editValidFrom').value = '';
+            }
+            try {
+                document.getElementById('editValidTo').value = p.validTo ? new Date(p.validTo).toISOString().split('T')[0] : '';
+            } catch (_) {
+                document.getElementById('editValidTo').value = '';
+            }
+            document.getElementById('editPhoto').value = '';
+            document.getElementById('editQr').value = '';
             document.getElementById('photoLabel').textContent = "Change Photo";
             document.getElementById('qrLabel').textContent = "Upload QR Code";
             document.getElementById('overlay').style.display = "flex";
@@ -654,11 +692,21 @@
             lbl.textContent = input.files && input.files[0] ? "Selected: " + input.files[0].name.substring(0, 15) : (labelId === 'photoLabel' ? "Change Photo" : "Upload QR Code");
         }
 
-        function savePassChanges(e) {
+        function readFileAsDataUrl(file) {
+            return new Promise(function(resolve, reject) {
+                if (!file) return resolve(null);
+                var reader = new FileReader();
+                reader.onload = function(ev) { resolve(ev.target.result); };
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+        }
+
+        async function savePassChanges(e) {
             e.preventDefault();
-            var id = document.getElementById('editId').value;
+            var id = document.getElementById('editId').value || document.getElementById('editPassNo').value.trim();
             showLoad("Saving Pass Changes...");
-            var fd = new FormData();
+            
             var newName = document.getElementById('editName').value.trim().toUpperCase();
             var newMobile = document.getElementById('editMobile').value.trim();
             var newDob = document.getElementById('editDob').value.trim();
@@ -666,21 +714,33 @@
             var newVf = document.getElementById('editValidFrom').value;
             var newVt = document.getElementById('editValidTo').value;
 
-            fd.append("name", newName);
-            fd.append("mobile", newMobile);
-            fd.append("dob", newDob);
-            fd.append("passno", newPassNo);
-            fd.append("validFrom", newVf);
-            fd.append("validTo", newVt);
-            
             var pFile = document.getElementById('editPhoto').files[0];
             var qFile = document.getElementById('editQr').files[0];
-            if (pFile) fd.append("photo", pFile);
-            if (qFile) fd.append("qrCode", qFile);
 
-            safeApiCall('/api/passes/' + id, { method: 'PUT', body: fd })
-            .then(function(res) {
-                // Wipe any old cached data for this pass number in all storages
+            try {
+                var photoData = null;
+                var qrData = null;
+                if (pFile) photoData = await readFileAsDataUrl(pFile);
+                if (qFile) qrData = await readFileAsDataUrl(qFile);
+
+                var payload = {
+                    name: newName,
+                    mobile: newMobile,
+                    dob: newDob,
+                    passno: newPassNo,
+                    validFrom: newVf,
+                    validTo: newVt
+                };
+                if (photoData) payload.photoUrl = photoData;
+                if (qrData) payload.qrCodeUrl = qrData;
+
+                var res = await safeApiCall('/api/passes/' + encodeURIComponent(id), {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                // Clear cached records for this pass number across storages
                 if (newPassNo) {
                     try {
                         sessionStorage.removeItem('epass_data_' + newPassNo);
@@ -690,8 +750,8 @@
                     } catch (_ce) {}
                 }
 
-                // Instantly update in-memory pass object so the UI updates with zero lag
-                var existing = passes.find(function(x) { return x._id === id; });
+                // Update in-memory pass object immediately so UI updates with 0 lag
+                var existing = passes.find(function(x) { return x._id === id || x.passno === id || x.passno === newPassNo; });
                 if (existing) {
                     existing.name = newName;
                     existing.mobile = newMobile;
@@ -701,24 +761,30 @@
                     existing.validTo = newVt + 'T00:00:00';
                     if (res && res.pass && res.pass.photoUrl) {
                         existing.photoUrl = res.pass.photoUrl;
+                    } else if (photoData) {
+                        existing.photoUrl = photoData;
+                    }
+                    if (res && res.pass && res.pass.qrCodeUrl) {
+                        existing.qrCodeUrl = res.pass.qrCodeUrl;
+                    } else if (qrData) {
+                        existing.qrCodeUrl = qrData;
                     }
                 }
                 renderCards(passes);
                 hideLoad();
                 closeEditor();
                 showToast("Pass changes saved successfully! Live database updated.", "success");
-            })
-            .catch(function(err) {
+            } catch (err) {
                 hideLoad();
                 alert("Error saving changes: " + (err.message || 'Please check backend connection.'));
-            });
+            }
         }
 
         function deletePass(id) {
-            var p = passes.find(function(x) { return x._id === id; });
+            var p = passes.find(function(x) { return x._id === id || x.passno === id; });
             if (!p || !confirm(`Delete pass for ${p.name}?`)) return;
             showLoad("Deleting Pass...");
-            safeApiCall('/api/passes/' + id, { method: 'DELETE' })
+            safeApiCall('/api/passes/' + encodeURIComponent(id), { method: 'DELETE' })
             .then(function() {
                 if (p && p.passno) {
                     try {
@@ -728,7 +794,7 @@
                         localStorage.removeItem('pass_photo_url_' + p.passno);
                     } catch (_ce) {}
                 }
-                passes = passes.filter(function(x) { return x._id !== id; });
+                passes = passes.filter(function(x) { return x._id !== id && x.passno !== id; });
                 renderCards(passes);
                 hideLoad();
                 showToast("e-BusPass deleted successfully.", "info");
