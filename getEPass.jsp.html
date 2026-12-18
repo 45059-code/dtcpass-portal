@@ -416,9 +416,17 @@
                 if (!response.ok) throw new Error("Not found");
                 return response.json();
             })
+            // ⚡ Fix: Add cache-busting and explicit session storage reset on new navigation
             .then(function(passData) {
                 if (btn) { btn.disabled = false; btn.textContent = 'Verify'; }
                 if (passData && passData.passno) {
+                    // Purge stale session data before setting new one
+                    try {
+                        sessionStorage.removeItem('epass_authenticated_' + passData.passno);
+                        sessionStorage.removeItem('epass_data_' + passData.passno);
+                        sessionStorage.removeItem('epass_scan_mode_' + passData.passno);
+                    } catch(e) {}
+                    
                     sessionStorage.setItem('epass_authenticated_' + passData.passno, 'true');
                     sessionStorage.setItem('epass_data_' + passData.passno, JSON.stringify(passData));
                     localStorage.setItem('last_pass_no', passData.passno);

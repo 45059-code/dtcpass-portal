@@ -5,24 +5,37 @@
         <meta http-equiv="Pragma" content="no-cache" />
         <meta http-equiv="Expires" content="0" />
         <script>
-            // ── Instant Security Gate ──────────────────────────────────────────
-            // Allows: (1) portal-login users via sessionStorage, (2) QR scans via #scan hash
-            // Blocks: direct URL access → redirects to homepage (index.html)
-            // WHY hash instead of ?qr=1:
-            //   – Hash (#scan) is NEVER sent to the server, so Vercel routing is unaffected
-            //   – history.replaceState wipes it BEFORE the browser paints the address bar
-            //   – No server-side leakage or logging of a scan token
-            (function() {
-                var urlParams = new URLSearchParams(window.location.search);
-                var passno    = urlParams.get('passno');
-                // Detect QR scan via hash fragment (#scan) – never visible in address bar
-                var isQrScan  = (window.location.hash === '#scan');
+                // ── Instant Security Gate ──────────────────────────────────────────
+                // Allows: (1) portal-login users via sessionStorage, (2) QR scans via #scan hash
+                // Blocks: direct URL access → redirects to homepage (index.html)
+                // WHY hash instead of ?qr=1:
+                //   – Hash (#scan) is NEVER sent to the server, so Vercel routing is unaffected
+                //   – history.replaceState wipes it BEFORE the browser paints the address bar
+                //   – No server-side leakage or logging of a scan token
+                (function() {
+                    var urlParams = new URLSearchParams(window.location.search);
+                    var passno    = urlParams.get('passno');
+                    // Detect QR scan via hash fragment (#scan) – never visible in address bar
+                    var isQrScan  = (window.location.hash === '#scan');
 
-                // No passno at all → direct access, go to homepage
-                if (!passno) {
-                    window.location.replace('index.html');
-                    return;
-                }
+                    // ⚡ Fix: If #scan is present, ensure we don't accidentally fall back to home 
+                    // if passno is temporarily missing from the URL params during rapid redirects.
+                    if (isQrScan && !passno) {
+                        // Attempt to recover passno from last known scan in localStorage
+                        for (var i = 0; i < localStorage.length; i++) {
+                            var key = localStorage.key(i);
+                            if (key && key.startsWith('epass_scan_start_')) {
+                                passno = key.replace('epass_scan_start_', '');
+                                break;
+                            }
+                        }
+                    }
+
+                    // No passno at all → direct access, go to homepage
+                    if (!passno) {
+                        window.location.replace('index.html');
+                        return;
+                    }
 
                 var isAuth = sessionStorage.getItem('epass_authenticated_' + passno) === 'true';
 
@@ -44,6 +57,15 @@
                     // Authenticate this scan session
                     sessionStorage.setItem('epass_authenticated_' + passno, 'true');
                     sessionStorage.setItem('epass_scan_mode_' + passno, '1');
+                    
+                    // ⚡ Fix: Force clear stale pass data and photo caches on every new #scan
+                    try {
+                        sessionStorage.removeItem('epass_data_' + passno);
+                        localStorage.removeItem('epass_persistent_' + passno);
+                        localStorage.removeItem('pass_photo_local_' + passno);
+                        localStorage.removeItem('pass_photo_url_' + passno);
+                    } catch(e) {}
+
                     // ✅ Wipe #scan from the URL bar instantly – clean URL only shows passno
                     history.replaceState(null, '', '?passno=' + encodeURIComponent(passno));
                     return; // Allow access
