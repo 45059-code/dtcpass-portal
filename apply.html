@@ -1,0 +1,743 @@
+
+
+
+
+<!DOCTYPE html>
+<html lang="en" class="wide wow-animation smoothscroll scrollTo">
+  <head>
+    <meta name="robots" content="noindex, nofollow">
+    <title>Home | Apply</title>
+    <meta charset="utf-8">
+    <meta name="format-detection" content="telephone=no">
+    <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, maximum-scale=1.0, user-scalable=0">
+    <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+    <meta name="keywords" content="intense web design multipurpose template">
+    <meta name="date" content="Dec 26">
+    <link rel="icon" href="images/DTC1.png" type="image/x-icon">
+    <link rel="stylesheet" href="css/style.css">
+	<script type="text/javascript" src="js/validation.js"></script>
+	<script type="text/javascript" src="calender/jquery-1.11.3.min.js"></script>
+	<script type="text/javascript" src="calender/bootstrap-datepicker.min.js"></script>
+	<link rel="stylesheet" href="calender/bootstrap-datepicker3.css">
+
+  <script>
+  var API_HOST = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+                  ? 'http://localhost:5000'
+                  : 'https://dtcpass-backend-api.onrender.com';
+
+  var _captchaToken = '';     // current valid token
+  var _captchaReqId  = 0;     // incremented on every refresh; stale responses are discarded
+  var _captchaRetries = 0;
+  var MAX_RETRIES = 3;
+
+  // Show a skeleton shimmer while loading
+  function _showCaptchaSkeleton() {
+    var img = document.getElementById('captchaImage');
+    var inp = document.getElementById('typeCaptcha');
+    if (inp) inp.value = '';
+    if (img) {
+      img.style.visibility = 'hidden';
+      img.style.background = 'linear-gradient(90deg,#e0e0e0 25%,#f0f0f0 50%,#e0e0e0 75%)';
+      img.style.backgroundSize = '200% 100%';
+      img.style.animation = 'captchaSkeleton 1.2s infinite';
+    }
+    var lbl = document.getElementById('captchaStatus');
+    if (lbl) { lbl.textContent = 'Loading captcha...'; lbl.style.color = '#888'; }
+  }
+
+  function _showCaptchaImage(dataUri) {
+    var img = document.getElementById('captchaImage');
+    if (img) {
+      img.src = dataUri;
+      img.style.visibility = 'visible';
+      img.style.background = 'none';
+      img.style.animation = 'none';
+    }
+    var lbl = document.getElementById('captchaStatus');
+    if (lbl) { lbl.textContent = ''; }
+    _captchaRetries = 0;
+  }
+
+  function _showCaptchaError(msg) {
+    var lbl = document.getElementById('captchaStatus');
+    if (lbl) { lbl.textContent = msg || 'Failed to load. Click 🔄 to retry.'; lbl.style.color = '#c0392b'; }
+    var img = document.getElementById('captchaImage');
+    if (img) { img.style.visibility = 'hidden'; }
+  }
+
+  // Load a fresh captcha — uses /api/captcha/image (JSON) to avoid blob race condition
+  function refreshCaptcha() {
+    var myReqId = ++_captchaReqId;   // tag this request; discard if a newer one arrives first
+    _captchaToken = '';
+    _showCaptchaSkeleton();
+
+    fetch(API_HOST + '/api/captcha/image?t=' + Date.now(), { cache: 'no-store' })
+      .then(function(res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function(data) {
+        if (myReqId !== _captchaReqId) return; // stale — a newer refresh already ran
+        if (!data.token || !data.dataUri) throw new Error('Bad response');
+        _captchaToken = data.token;
+        _showCaptchaImage(data.dataUri);
+      })
+      .catch(function(err) {
+        if (myReqId !== _captchaReqId) return;
+        console.warn('Captcha load failed:', err);
+        if (_captchaRetries < MAX_RETRIES) {
+          _captchaRetries++;
+          _showCaptchaError('Retrying... (' + _captchaRetries + '/' + MAX_RETRIES + ')');
+          setTimeout(refreshCaptcha, 2000);
+        } else {
+          _showCaptchaError('Failed to load captcha. Click 🔄 to retry.');
+        }
+      });
+  }
+
+  // Verify captcha with server, then submit form
+  function validateCaptcha() {
+    var userInput = document.getElementById('typeCaptcha').value.trim();
+    var lbl = document.getElementById('captchaStatus');
+    if (!userInput) {
+      if (lbl) { lbl.textContent = 'Please enter the captcha.'; lbl.style.color = '#c0392b'; }
+      return false;
+    }
+    if (!_captchaToken) {
+      if (lbl) { lbl.textContent = 'Captcha not loaded yet. Please wait or click 🔄.'; lbl.style.color = '#c0392b'; }
+      refreshCaptcha();
+      return false;
+    }
+    if (lbl) { lbl.textContent = 'Verifying...'; lbl.style.color = '#888'; }
+
+    fetch(API_HOST + '/api/captcha/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: _captchaToken, answer: userInput })
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+      if (data.valid) {
+        if (lbl) { lbl.textContent = ''; lbl.style.color = 'green'; }
+        _captchaVerified = true;
+        document.getElementById('formSubmission').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      } else {
+        if (lbl) { lbl.textContent = '❌ ' + (data.error || 'Wrong captcha. Try again.'); lbl.style.color = '#c0392b'; }
+        refreshCaptcha();
+      }
+    })
+    .catch(function() {
+      if (lbl) { lbl.textContent = 'Verification failed. Please try again.'; lbl.style.color = '#c0392b'; }
+      refreshCaptcha();
+    });
+
+    return false;
+  }
+
+  var _captchaVerified = false;
+
+  // Check registration status on page load
+  function checkRegistrationGate() {
+    var checkUrls = [
+      API_HOST + '/api/settings?t=' + Date.now(),
+      'https://dtcpass-backend-api.onrender.com/api/settings?t=' + Date.now()
+    ];
+    function tryCheck(idx) {
+      if (idx >= checkUrls.length) return;
+      fetch(checkUrls[idx], { cache: 'no-store' })
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+          if (data && data.allow_registration === false) {
+            var quickDiv = document.querySelector('.quick');
+            if (quickDiv) {
+              quickDiv.innerHTML = [
+                '<div style="background: rgba(255, 59, 48, 0.08); border: 2px solid #ff3b30; border-radius: 12px; padding: 40px 24px; text-align: center; margin: 30px auto; max-width: 640px; box-shadow: 0 4px 20px rgba(0,0,0,0.06);">',
+                '  <div style="font-size: 52px; margin-bottom: 16px;">🚫</div>',
+                '  <h4 style="color: #ff3b30; font-weight: 700; font-size: 20px; margin-bottom: 12px;">New Registrations Temporarily Closed</h4>',
+                '  <p style="color: #444; font-size: 15px; line-height: 1.6; margin-bottom: 24px;">New bus pass applications are currently suspended by the Department Administrator.<br>Existing bus pass holders can check, download, or verify their pass anytime.</p>',
+                '  <a href="getEPass.jsp.html" class="btn btn-primary" style="background: #01a2a6; border-color: #01a2a6; padding: 12px 28px; border-radius: 6px; color: #fff; text-decoration: none; font-weight: 700; font-size: 14px;">CHECK / DOWNLOAD EXISTING PASS</a>',
+                '</div>'
+              ].join('');
+            }
+          }
+        })
+        .catch(function() { tryCheck(idx + 1); });
+    }
+    tryCheck(0);
+  }
+
+  // Load captcha & verify registration gateway on page ready
+  document.addEventListener('DOMContentLoaded', function() {
+    refreshCaptcha();
+    checkRegistrationGate();
+  });
+</script>
+<style>
+  @keyframes captchaSkeleton {
+    0%   { background-position: -200% 0; }
+    100% { background-position:  200% 0; }
+  }
+</style>
+
+
+<script>
+	function show(){
+		var user = $("input:radio[name=user]:checked").val();
+		if(user == 'yes'){
+			//$('#check').show();
+			document. getElementById("id"). disabled = false;
+		}else{
+			//$('#check').hide();
+			document. getElementById("id"). disabled = true;
+		}
+	}
+
+</script>
+	
+<script>
+function validate(){
+	var user = $("input:radio[name=user]:checked").val();
+	if((user != 'yes') && (user != 'no')){
+		alert("Select exiting bus pass user ");
+		document.getElementById('user').focus();
+		return false;
+	}
+	var id = document.getElementById('id').value ;
+	if(user == 'yes'){
+		if(id.length == 0){
+			alert("enter old bus pass id");
+			document.getElementById('id').focus();
+			return false;
+		}
+	}
+	var epass = $("input:radio[name=epass]:checked").val();
+	if((epass != 'ePass') && (epass != 'PrintedPass')){
+		alert("Please choose type of pass ");
+		document.getElementById('epass').focus();
+		return false;
+	}
+	var passtype = document.getElementById('passtype');
+	if (passtype.value == 0) {
+		alert('Please select a category Of Bus Pass');
+		document.getElementById('passtype').focus();
+		return false;
+	}
+	if(passtype.value == 'general'){
+		var generalbustype = document.getElementById('generalbustype').value;
+		if(generalbustype == 0){
+			alert(" please Select type of general bus Pass");
+			document.getElementById('generalbustype').focus();
+			return false;
+		}
+	}
+	if(passtype.value == 'Concessional'){
+		var bustype = document.getElementById('bustype').value;
+		if (bustype == '' || bustype == 0) {
+			alert("please Select type of concessional bus Pass ");
+			document.getElementById("bustype").focus();
+			return false;
+		}
+	}
+	if (passtype.value == 'Delhi Building and other Construction Workers') {
+		var consWorkerbustype = document.getElementById('consWorkerbustype');
+		if (consWorkerbustype.value == 0) {
+			alert('Please select Delhi Building and other Construction Workers bus Pass type');
+			document.getElementById("consWorkerbustype").focus();
+			return false;
+		}
+	}
+}
+	function resetValue(){
+		var passtype = document.getElementById('passtype').value;
+		if(passtype == 'Concessional'){
+			$('#showconsessional').show();
+			$('#showgeneral').hide();
+			$('#showConsWorker').hide();
+// 			$('#ConsWorker').hide();
+		} else if (passtype == 'General'){
+			$('#showgeneral').show();
+			$('#showconsessional').hide();
+			$('#showConsWorker').hide();
+// 			$('#ConsWorker').hide();
+		}else {
+			$('#showConsWorker').show();
+			$('#showgeneral').hide();
+			$('#showconsessional').hide();
+		}
+	}
+	
+
+</script>
+</head>
+<body>
+    <div class="page text-center">
+       
+<header class="page-head header-panel-absolute">
+        <!-- RD Navbar Transparent-->
+        <div class="rd-navbar-wrap">
+          <nav data-md-device-layout="rd-navbar-static" data-lg-device-layout="rd-navbar-static" data-stick-up-offset="210" data-xl-stick-up-offset="85" class="rd-navbar rd-navbar-default" data-lg-auto-height="true" data-auto-height="false" data-md-layout="rd-navbar-static" data-lg-layout="rd-navbar-static" data-lg-stick-up="true">
+            <div class="rd-navbar-inner">
+              <!-- RD Navbar Panel-->
+              <div class="rd-navbar-panel">
+                <!-- RD Navbar Toggle-->
+                <button data-rd-navbar-toggle=".rd-navbar, .rd-navbar-nav-wrap" class="rd-navbar-toggle"><span></span></button>
+                <h4 class="panel-title veil-md">Home</h4>
+                <!-- RD Navbar Right Side Toggle-->
+                <button data-rd-navbar-toggle=".rd-navbar-top-panel" class="rd-navbar-top-panel-toggle veil-md"><span></span></button>
+                <div class="rd-navbar-top-panel">
+                  <div class="rd-navbar-top-panel-left-part">
+                    <ul class="list-unstyled">
+                      <li>
+                        <div class="unit unit-horizontal unit-middle unit-spacing-xs">
+                          <div class="unit-left"><span class="icon mdi mdi-phone text-middle"></span></div>
+                          <div class="unit-body"><a href="callto:#"> <b>011-23752769 - 75 Ext.226.</b> </a> <a href="callto:#" class="reveal-block reveal-md-inline-block"> </a>
+                          </div>
+                        </div>
+                      </li>
+                      <li>
+                        <div class="unit unit-horizontal unit-middle unit-spacing-xs">
+                          <div class="unit-left"><span class="icon mdi mdi-email-open text-middle"></span></div>
+                          <div class="unit-body"><a href="mailto:#"><b> bus-pass@dtc.nic.in</b></a></div>
+                        </div>
+                      </li>
+                    </ul>
+                  </div>
+                  <div class="rd-navbar-top-panel-right-part">
+                    <div class="rd-navbar-top-panel-left-part">
+                      <div class="unit unit-horizontal unit-middle unit-spacing-xs">
+                        <div class="unit-left"><span class="icon mdi mdi-login text-middle"></span></div>
+                        <div class="unit-body"><a href="login.jsp.html"><b>Departmental Login</b></a></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="rd-navbar-menu-wrap clearfix" style="background-color:#07234b;">
+                <!--Navbar Brand-->
+                <div class="rd-navbar-brand"><a href="home.jsp.html" class="reveal-inline-block">
+                    <div class="unit unit-xs-middle unit-xl unit-xl-horizontal unit-spacing-xxs"><br>
+                      <div class="unit-left"><img style="width:127px; height:97px;" src='images/DTC1.png' alt=''></div>
+                      <div class="unit-body text-xl-left">
+                        <div class="rd-navbar-brand-title">Delhi Transport Corporation</div>
+                      </div>
+                    </div></a></div>
+                <div class="rd-navbar-nav-wrap">
+                  <div class="rd-navbar-mobile-scroll">
+                    <div class="rd-navbar-mobile-header-wrap">
+                      <!--Navbar Brand Mobile-->
+                      <div class="rd-navbar-mobile-brand"><a href="home.jsp.html"><img style="width:127px; height:97px;" src='images/DTC1.png' alt=''></a></div>
+                    </div>
+                    <!-- RD Navbar Nav-->
+                    <ul class="rd-navbar-nav">
+                      <li class="active"><a href="home.jsp.html">HOME</a></li>
+                      <li><a class="nav-link" href="apply.html">APPLY FOR BUS PASS</a></li>
+			          <li><a class="nav-link" href="faqs.jsp.html"><b>FAQs</b></a></li>
+			          <li><a class="nav-link" href="#">LOGIN </a>
+							<ul class="rd-navbar-dropdown">
+								<li><a class="nav-link" href="login.jsp.html"><b>Department Login</b></a></li>
+								<li><a class="nav-link" href="mobilesahayaklogin.jsp.html"><b>Mobile-Sahayak Login</b></a></li>
+								<li><a class="nav-link" href="labourLogin.jsp.html"><b>DBOCWWB Department Login</b></a></li>
+							</ul>
+						</li>
+			          <li><a class="nav-link" href="pricecalculator.html"><b>PRICE CALCULATOR</b></a></li>
+			          <li><a class="nav-link" href="getEPass.jsp.html"><b>RE-GENERATE e-PASS</b></a></li>
+			          <li><a class="nav-link" href="status.jsp.html"><b>APPLICATION STATUS</b></a></li>
+			          <li><a class="nav-link" href="#">DOWNLOAD </a>
+							<ul class="rd-navbar-dropdown">
+								<li><a class="nav-link" href="pdf/DTC%20Bus%20Pass%20Form.pdf" target="_blank"><b>Student Bus Form Download</b></a></li>
+							</ul>
+						</li>
+				      <li><a href="contacts.jsp.html"><b>CONTACT US</b></a></li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </nav>
+        </div>
+      </header>
+      <!-- Page Content-->
+      <main class="page-content" style="background-color:#d9eeef;">
+		<section class="section-10 section-md-14">
+          <div class="shell" style="max-width: 1200px;">
+            <div class="range range-xs-center">
+              <div class="cell-xs-20 cell-md-12 offset-top-10 offset-md-top-0 text-left">
+                <div class="inset-md-left-40">
+                <div class="offset-top-30">
+                <div class="quick">
+                  <form class="rd-mailform text-left" id="formSubmission" enctype="multipart/form-data">  
+                  <input type="hidden" name="csrfToken" value="">
+                   <input type="hidden" id="hiddenCaptcha" name="hiddenCaptcha">
+                    <h5 class="text-center" style="color:#01a2a6;">Apply Bus Pass</h5>
+                    <hr class="divider bg-madison hr-sm-left-0">
+                    <p style="color: red; margin-bottom : -10px;margin-left:200px;"><b><u>Instruction :</u></b></p>
+                    <p style="color: red; margin-bottom : -10px; margin-left : 10px;margin-left:200px;">All (*) marked are mandatory</p>
+                     <p style="color: red; margin-bottom : -10px; margin-left : 10px;margin-left:200px;">If you are existing user, Please check your prefilled data.</p>
+                   	<font color="red"><b>  </b></font>
+                  	<div class="range">
+                  		<div class="form-group col-md-12">
+                  			<div class="form-group col-md-2"></div>
+	                  		<div class="form-group col-md-4">
+				      			<label><b>Are you existing Bus Pass User :</b><font color="red"> * </font></label><br>
+				      			<input type="radio" id="user" name="user" value="yes" onclick="show()"> Yes &nbsp &nbsp
+				      			<input type="radio" id="user" name="user" value="no" onclick="show()"> No
+				      		</div>
+				      		<div class="form-group col-md-5" id="check">
+								<label><b>Old Bus Pass Number </b><font color="red">*</font></label>
+								<input type="text" class="form-control" id="id" name="id" placeholder="Enter Old Bus Pass Number" disabled="disabled" onkeypress="return numbersonly(event);">
+								<p class="text-danger" id="error"></p>
+							</div>	
+				    	</div>
+				    	<div class="form-group col-md-12" style="margin-top:5px;">
+				    		<div class="form-group col-md-2"></div>
+				    		<div class="form-group col-md-4">
+				      			<label><b>Which type of pass do you want </b><font color="red">*</font></label><br>
+				      			<input type="radio" id="epass" name="epass" value="ePass" onclick="getfromdate()"> e-Bus Pass &nbsp &nbsp
+				      			<input type="radio" id="epass" name="epass" value="PrintedPass" onclick="getfromdate()"> Conventional(Printed) Bus Pass
+				      		</div>
+				      		<div class="form-group col-md-5">
+				    			<label><b>Select Category of Bus Pass</b> <font color="red">*</font></label>
+								<select class="form-control" name="passtype" id="passtype" onchange="resetValue()">
+					                <option value="0">Select Bus Pass Type </option>
+					                <option value="General"> General Pass </option>
+					                <option value="Concessional"> Concessional Pass </option>
+					                <option value="Delhi Building and other Construction Workers"> Delhi Building and other Construction Workers </option>
+					            </select>
+			    			</div>
+			      		</div>
+			    		<div class="form-group col-md-12" style="display:none;margin-top:5px;" id="showgeneral">
+							<div class="form-group col-md-2"></div>	                  		
+			    			<div class="form-group col-md-4">
+				    			<label><b>Select general bus Pass type</b> <font color="red">*</font></label>
+								<select class="form-control" name="generalbustype" id="generalbustype" onchange="checkgPass()" style="width: 102%;">
+					                <option value="0">Select Bus Pass Type</option>
+					                
+											<option value="GENERAL ALL ROUTE NON AC PASS"> GENERAL ALL ROUTE NON AC PASS</option>					                     
+					                 
+											<option value="GENERAL ALL ROUTE AC PASS"> GENERAL ALL ROUTE AC PASS</option>					                     
+					                 
+											<option value="AIR PORT EXPRESS AC BUS PASS"> AIR PORT EXPRESS AC BUS PASS</option>					                     
+					                 
+											<option value="DELHI AND NCR AIR PORT AC BUS PASS"> DELHI AND NCR AIR PORT AC BUS PASS</option>					                     
+					                 
+											<option value="DELHI TO BAHADURGARH"> DELHI TO BAHADURGARH</option>					                     
+					                 
+											<option value="DELHI TO GURGAON"> DELHI TO GURGAON</option>					                     
+					                 
+											<option value="DELHI TO GHAZIABAD"> DELHI TO GHAZIABAD</option>					                     
+					                 
+											<option value="DELHI TO FARIDABAD"> DELHI TO FARIDABAD</option>					                     
+					                 
+					            </select>
+			    			</div>
+			    		</div>
+			    		<div class="form-group col-md-12" style="display:none;margin-top:5px;" id="showconsessional">
+			    			<div class="form-group col-md-2"></div>	    
+			    			<div class="form-group col-md-4">
+				    			<label><b>Select concessional bus Pass type</b> <font color="red">*</font></label>
+								<select class="form-control" name="bustype" id="bustype" style="width: 102%;">
+					                <option value="0">Select Bus Pass Type</option>
+					                
+											<option value="Senior Citizen All Route Non AC"> Senior Citizen All Route Non AC</option>					                     
+					                 
+											<option value="Senior Citizen All Route AC"> Senior Citizen All Route AC</option>					                     
+					                 
+											<option value="Student All route AC/Non AC "> Student All route AC/Non AC </option>					                     
+					                 
+											<option value="Student Special All route AC/Non AC"> Student Special All route AC/Non AC</option>					                     
+					                 
+											<option value="PRS/AAY All route Non AC"> PRS/AAY All route Non AC</option>					                     
+					                 
+											<option value="War widows and dependant Children All route Non AC"> War widows and dependant Children All route Non AC</option>					                     
+					                 
+											<option value="National Awardees All route Non AC"> National Awardees All route Non AC</option>					                     
+					                 
+											<option value="International Sports Persons All route Non AC"> International Sports Persons All route Non AC</option>					                     
+					                 
+											<option value="MP All route AC/Non AC"> MP All route AC/Non AC</option>					                     
+					                 
+											<option value="MP's Attendant All route AC/Non AC"> MP's Attendant All route AC/Non AC</option>					                     
+					                 
+											<option value="MLA All route AC/Non AC"> MLA All route AC/Non AC</option>					                     
+					                 
+											<option value="MLA's Attendant All route AC/Non AC"> MLA's Attendant All route AC/Non AC</option>					                     
+					                 
+											<option value="Freedom Fighters Non AC"> Freedom Fighters Non AC</option>					                     
+					                 
+											<option value="Media Person All route city and NCR Non AC"> Media Person All route city and NCR Non AC</option>					                     
+					                 
+											<option value="Media Person All route city and NCR AC"> Media Person All route city and NCR AC</option>					                     
+					                 
+											<option value="Divyangjan (Ortho)(FP) All route AC/Non AC City Services only"> Divyangjan (Ortho)(FP) All route AC/Non AC City Services only</option>					                     
+					                 
+											<option value="Divyangjan (Blind)(FP) All routes AC/Non AC City & NCR Service only with one attendant who shall be charged half of adult fare"> Divyangjan (Blind)(FP) All routes AC/Non AC City & NCR Service only with one attendant who shall be charged half of adult fare</option>					                     
+					                 
+											<option value="Divyangjan (Deaf & Dumb) (FP) All routes AC/Non AC City Services only"> Divyangjan (Deaf & Dumb) (FP) All routes AC/Non AC City Services only</option>					                     
+					                 
+											<option value="Divyangjan(Mental Illness)(FP) All routes AC/Non AC City Services only with one attendant free"> Divyangjan(Mental Illness)(FP) All routes AC/Non AC City Services only with one attendant free</option>					                     
+					                 
+											<option value="Student Destination Pass"> Student Destination Pass</option>					                     
+					                 
+											<option value="Members Of MCD All route AC/Non AC"> Members Of MCD All route AC/Non AC</option>					                     
+					                 
+											<option value="Widow of freedom Fighter (FP) All Route Non-AC Bus Pass"> Widow of freedom Fighter (FP) All Route Non-AC Bus Pass</option>					                     
+					                 
+					            </select>
+					        </div>
+				       </div>
+				       <div class="form-group col-md-12" style="display:none;margin-top:5px;" id="showConsWorker">
+				       		<div class="form-group col-md-2"></div>	    
+					        <div class="form-group col-md-6">
+					        	 <p style="color: red;">
+					        	 Eligibility:-<br>
+      								I. Applicant should completed one year membership of the Board as on date of application of DTC Pass.<br>
+      								II. Applicant should be live member of the Board as on date of application of DTC Pass.
+					        	 </p>
+				    			<label><b>Select Delhi Building and other Construction Workers bus Pass type</b> <font color="red">*</font></label>
+								<select class="form-control" name="consWorkerbustype" id="consWorkerbustype" onchange="checkWorkerPasstype()" style="width: 102%;">
+<!-- 					                <option value="0">Select Bus Pass Type</option> -->
+					                
+											<option value="Delhi Building and other Construction Workers all route Non-AC"> Delhi Building and other Construction Workers all route Non-AC</option>					                     
+					                 
+					            </select>
+			    			</div>
+			    		</div>
+			    		
+			    		<!-- Added Fields for Backend Integration -->
+			    		<div class="form-group col-md-12" style="margin-top: 15px;">
+			    			<div class="form-group col-md-2"></div>
+			    			<div class="form-group col-md-4">
+			    				<label><b>Full Name </b><font color="red">*</font></label>
+			    				<input type="text" class="form-control" name="name" id="name" placeholder="Enter Full Name" required>
+			    			</div>
+			    			<div class="form-group col-md-4">
+			    				<label><b>Mobile Number </b><font color="red">*</font></label>
+			    				<input type="text" class="form-control" name="mobile" id="mobile" placeholder="Enter Mobile No" maxlength="10" required>
+			    			</div>
+			    		</div>
+
+			    		<div class="form-group col-md-12" style="margin-top: 15px;">
+			    			<div class="form-group col-md-2"></div>
+			    			<div class="form-group col-md-4">
+			    				<label><b>Date of Birth </b><font color="red">*</font></label>
+			    				<input type="date" class="form-control" name="dob" id="dob" required>
+			    			</div>
+			    			<div class="form-group col-md-4">
+			    				<label><b>Upload Photo </b><font color="red">*</font></label>
+			    				<input type="file" class="form-control" name="photo" id="photo" accept="image/*" required>
+			    			</div>
+			    		</div>
+
+                   		<div class="form-group col-md-12" style="text-align:center;margin-top:30px;">
+		                      <button type="submit" class="btn btn-primary" style="padding: 7px 35px;width:250px;">SUBMIT</button><br><br><br>
+	                 	</div>
+	                 </div>
+                  </form>
+
+			  <script>
+			  // Show styled inline error banner instead of alert()
+			  function showFormError(msg) {
+				  var existing = document.getElementById('_formErrorBanner');
+				  if (existing) existing.parentNode.removeChild(existing);
+				  var banner = document.createElement('div');
+				  banner.id = '_formErrorBanner';
+				  banner.style.cssText = 'position:fixed;top:20px;left:50%;transform:translateX(-50%);z-index:99999;background:#c0392b;color:#fff;padding:14px 28px;border-radius:10px;font-size:15px;font-weight:600;box-shadow:0 4px 20px rgba(0,0,0,0.35);max-width:90vw;text-align:center;cursor:pointer';
+				  banner.innerHTML = '&#9888; ' + msg + ' &nbsp;<span style="font-size:18px;vertical-align:middle;">&times;</span>';
+				  banner.onclick = function() { if (banner.parentNode) banner.parentNode.removeChild(banner); };
+				  document.body.appendChild(banner);
+				  setTimeout(function() { if (banner.parentNode) banner.parentNode.removeChild(banner); }, 7000);
+			  }
+
+			  // Helper function to compress image files client-side using HTML5 Canvas
+				  function compressImage(file, maxWidth, maxHeight, quality) {
+					  return new Promise((resolve, reject) => {
+						  const reader = new FileReader();
+						  reader.readAsDataURL(file);
+						  reader.onload = function(e) {
+							  const img = new Image();
+							  img.src = e.target.result;
+							  img.onload = function() {
+								  let width = img.width;
+								  let height = img.height;
+								  if (width > height) {
+									  if (width > maxWidth) {
+										  height = Math.round((height * maxWidth) / width);
+										  width = maxWidth;
+									  }
+								  } else {
+									  if (height > maxHeight) {
+										  width = Math.round((width * maxHeight) / height);
+										  height = maxHeight;
+									  }
+								  }
+								  const canvas = document.createElement('canvas');
+								  canvas.width = width;
+								  canvas.height = height;
+								  const ctx = canvas.getContext('2d');
+								  ctx.drawImage(img, 0, 0, width, height);
+								  canvas.toBlob((blob) => {
+									  if (blob) {
+										  resolve(blob);
+									  } else {
+										  reject(new Error('Canvas to Blob conversion failed'));
+									  }
+								  }, 'image/jpeg', quality);
+							  };
+							  img.onerror = function(err) { reject(err); };
+						  };
+						  reader.onerror = function(err) { reject(err); };
+					  });
+				  }
+
+				  document.getElementById('formSubmission').addEventListener('submit', async function(e) {
+				  e.preventDefault();
+
+				  // If captcha not yet verified, stop (validateCaptcha will re-trigger submit)
+				  if (!_captchaVerified) return false;
+				  _captchaVerified = false; // reset for next use
+
+				  if (!validate()) return false;
+
+					  const submitBtn = this.querySelector('button[type="submit"]');
+					  submitBtn.innerText = "Processing...";
+					  submitBtn.disabled = true;
+
+					  const formData = new FormData(this);
+
+					  // Client-side image compression to speed up photo uploads
+					  const photoInput = document.getElementById('photo');
+					  if (photoInput && photoInput.files && photoInput.files[0]) {
+						  try {
+							  const originalFile = photoInput.files[0];
+							  // Only compress images, and only if they are larger than 100KB
+							  if (originalFile.type.startsWith('image/') && originalFile.size > 100 * 1024) {
+								  submitBtn.innerText = "Compressing Photo...";
+								  const compressedBlob = await compressImage(originalFile, 600, 600, 0.75);
+								  if (formData.set) {
+									  formData.set('photo', compressedBlob, 'photo.jpg');
+								  } else {
+									  formData.delete('photo');
+									  formData.append('photo', compressedBlob, 'photo.jpg');
+								  }
+								  submitBtn.innerText = "Processing...";
+							  }
+						  } catch (err) {
+							  console.warn('Image compression failed, using original file:', err);
+							  submitBtn.innerText = "Processing...";
+						  }
+					  }
+
+					  try {
+						  let apiHost = 'https://dtcpass-backend-api.onrender.com';
+						  if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+							  apiHost = 'http://localhost:5000';
+						  }
+						  const response = await fetch(apiHost + '/api/passes/apply', {
+							  method: 'POST',
+							  body: formData
+						  });
+
+						  const result = await response.json();
+
+						  if (response.ok && result.success) {
+						  try {
+							  var passno = result.passno;
+							  if (passno) {
+								  sessionStorage.setItem('epass_authenticated_' + passno, 'true');
+								  localStorage.setItem('last_pass_no', passno);
+							  }
+
+							  // Show full-screen "generating" overlay — no alert, no flicker
+							  var overlay = document.createElement('div');
+							  overlay.style.cssText = [
+								  'position:fixed','top:0','left:0','width:100%','height:100%',
+								  'background:#fff','z-index:99999','display:flex',
+								  'flex-direction:column','align-items:center','justify-content:center',
+								  'font-family:sans-serif'
+							  ].join(';');
+							  overlay.innerHTML = [
+								  '<div style="width:52px;height:52px;border:5px solid rgba(1,162,166,0.2);',
+								  'border-top-color:#01a2a6;border-radius:50%;',
+								  'animation:spin 0.9s linear infinite;margin-bottom:22px;"></div>',
+								  '<style>@keyframes spin{to{transform:rotate(360deg);}}</style>',
+								  '<p style="font-size:18px;font-weight:700;color:#01a2a6;margin:0 0 6px;">',
+								  'Generating your e-Pass…</p>',
+								  '<p style="font-size:13px;color:#777;margin:0;">Please wait, opening your pass.</p>'
+							  ].join('');
+							  document.body.appendChild(overlay);
+
+							  var redirectPath = result.redirectUrl || ('/viewEPass.html?passno=' + passno);
+							  var fullUrl = window.location.origin + redirectPath;
+
+							  var doRedirect = function() {
+								  window.location.href = fullUrl;
+							  };
+
+							  // Read and cache the uploaded photo file into localStorage
+							  var fileInput = document.getElementById('photo');
+							  if (passno && fileInput && fileInput.files && fileInput.files[0]) {
+								  var reader = new FileReader();
+								  reader.onload = function(event) {
+									  try {
+										  localStorage.setItem('pass_photo_local_' + passno, event.target.result);
+									  } catch (e) {
+										  console.warn('Could not cache photo to localStorage:', e);
+									  }
+									  doRedirect();
+								  };
+								  reader.onerror = function() { doRedirect(); };
+								  reader.readAsDataURL(fileInput.files[0]);
+							  } else {
+								  doRedirect();
+							  }
+						  } catch (ex) {
+							  console.error("Redirect error:", ex);
+							  window.location.href = window.location.origin + '/viewEPass.html?passno=' + result.passno;
+						  }
+						  } else {
+							  // Show friendly inline error message
+							  var errMsg = result.error || 'Failed to submit application. Please try again.';
+							  if (errMsg.toLowerCase().indexOf('registr') !== -1 || errMsg.toLowerCase().indexOf('disabled') !== -1 || errMsg.toLowerCase().indexOf('closed') !== -1 || errMsg.toLowerCase().indexOf('not accept') !== -1) {
+								  errMsg = '🚫 New pass applications are currently closed. Please try again later or contact the DTC office.';
+							  }
+							  showFormError(errMsg);
+							  submitBtn.innerText = "SUBMIT";
+							  submitBtn.disabled = false;
+						  }
+					  } catch (error) {
+						  console.error("Error submitting form:", error);
+						  showFormError("Server error. Please try again or contact support.");
+						  submitBtn.innerText = "SUBMIT";
+						  submitBtn.disabled = false;
+					  }
+				  });
+				  </script>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          </div>
+        </section>        
+      <br>
+      </main>
+      <!-- Corporate footer-->
+      <footer class="section-50 page-footer bg-catskill" style="background-color:#01a2a6; padding: 25px 0;">
+        <div class="shell">
+          <div class="range range-xs-center">
+            <div class="cell-xs-12 text-center">
+              <p style="color:black; font-size:12px; font-weight:900; font-family: 'Montserrat', 'Helvetica Neue', Arial, sans-serif; letter-spacing: 0.5px; margin:0; text-transform: none;">
+                Copyright &copy;- Delhi e-Governance Society
+              </p>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+    <!-- Global Mailform Output-->
+    <div id="form-output-global" class="snackbars"></div>
+    <!-- Java script-->
+    <script src="js/core.min.js"></script>
+    <script src="js/script.js"></script>
+  </body>
+</html>

@@ -1,0 +1,47 @@
+# Dependency directories
+backend/node_modules/
+node_modules/
+
+# Python cache & logs
+__pycache__/
+backend/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.log
+server_debug.log
+
+# Sensitive Local Secrets
+.env
+backend/.env
+github_upload.json
+
+# Local scratch & extraction scripts (Prevents personal directory / username leakage)
+extract_*.py
+sync_*.py
+generate_modified_table.py
+list_files.py
+check_tags.py
+clean_extracted_table.py
+inspect_images.py
+cleaned_extracted_table.html
+extracted_table.html
+modified_table.html
+
+# Temporary / OS / IDE files
+.DS_Store
+Thumbs.db
+.tempmediaStorage/
+.gemini/
+images/pawan.jpg
+viewEPass
+viewEPass(1).html
+
+# Local deployment scripts (never push these to GitHub)
+push99.ps1
+push99.bat
+sync_deploy.ps1
+sync_deploy.bat
+PUSH_TO_GITHUB.ps1
+encode_vault.py
+UPLOAD_TO_GITHUB.py
